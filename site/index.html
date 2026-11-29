@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open IR Loader: a free impulse response loader plugin</title>
+  <meta name="description" content="A free, open-source impulse response loader for guitar and bass cabinets and short reverbs, with zero latency, in VST3 and CLAP formats for Windows, macOS and Linux, and as an Audio Unit on macOS.">
+  <meta property="og:title" content="Open IR Loader">
+  <meta property="og:description" content="A free, open-source impulse response loader for guitar and bass cabinets and short reverbs, with zero latency, in VST3 and CLAP formats for Windows, macOS and Linux, and as an Audio Unit on macOS.">
+  <meta property="og:image" content="screenshots/plugin.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="wrap top">
+    <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span>Open IR Loader</a>
+    <nav>
+      <a class="hub" href="https://hamelatoire-plugins.github.io/">&larr; All plugins</a>
+      <a href="#features">Features</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/hamelatoire-plugins/open-ir-loader">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="wrap hero">
+      <div>
+        <h1>Open IR Loader</h1>
+        <p class="lede">A free impulse response loader for your DAW. Load a guitar or bass cabinet,
+          a room or a short reverb from a WAV file and play through it with zero latency.</p>
+        <ul class="tags">
+          <li>VST3</li>
+          <li>CLAP</li>
+          <li>Audio Unit</li>
+          <li>Windows</li>
+          <li>macOS</li>
+          <li>Linux</li>
+          <li>Free and open source (GPL)</li>
+        </ul>
+        <div class="actions">
+          <a class="button primary" href="#download">Download</a>
+          <a class="button" href="https://github.com/hamelatoire-plugins/open-ir-loader">Source on GitHub</a>
+        </div>
+      </div>
+      <figure class="shot">
+        <img src="screenshots/plugin.png" width="1320" height="810"
+             alt="Open IR Loader with a closed-back 4x12 cabinet response loaded: its waveform with Start and End markers, its frequency response with the filters drawn in, and the Start, Length, Low cut, High cut, Mix and Output knobs">
+        <figcaption>A 4x12 cabinet response, cut to 96&nbsp;ms with a low cut at 47&nbsp;Hz</figcaption>
+      </figure>
+    </div>
+
+    <section id="features">
+      <div class="wrap">
+        <h2>What it does</h2>
+        <p class="sub">Puts your guitar or bass through a cabinet, or anything through a room.</p>
+        <div class="grid">
+          <div class="card">
+            <h3>Any WAV response</h3>
+            <p>Mono or stereo, 16, 24 or 32-bit, at any sample rate. It's resampled to your
+              session's rate when it loads.</p>
+          </div>
+          <div class="card">
+            <h3>Zero latency</h3>
+            <p>The start of the response is convolved directly and the rest by FFT, so nothing
+              you play through it is delayed.</p>
+          </div>
+          <div class="card">
+            <h3>Audition fast</h3>
+            <p>Step through every response in a folder with the arrow buttons while you
+              play.</p>
+          </div>
+          <div class="card">
+            <h3>Start and Length</h3>
+            <p>Skip silence at the start, and cut a long response down to as little as
+              10&nbsp;ms for a tighter sound and less CPU.</p>
+          </div>
+          <div class="card">
+            <h3>Normalize</h3>
+            <p>Levels responses to each other, so switching cabinets doesn't jump in
+              volume.</p>
+          </div>
+          <div class="card">
+            <h3>Low cut and High cut</h3>
+            <p>12&nbsp;dB per octave filters on the convolved sound, with Mix and Output
+              after them.</p>
+          </div>
+          <div class="card">
+            <h3>See the response</h3>
+            <p>Its waveform with what Start and Length keep, and its frequency response with
+              the filters applied.</p>
+          </div>
+          <div class="card">
+            <h3>Saved with your session</h3>
+            <p>The response's file loads again when you open the session, ready from the
+              first note.</p>
+          </div>
+          <div class="card">
+            <h3>Free, for good</h3>
+            <p>Licensed GPL-3.0-or-later. Read it, build it, change it.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="formats">
+      <div class="wrap">
+        <h2>Formats</h2>
+        <p class="sub">All three formats run the same convolution.</p>
+        <div class="grid">
+          <div class="card">
+            <h3>VST3</h3>
+            <p>For most DAWs: Ableton Live, Cubase, Studio One, Reaper, FL Studio, Bitwig and more.</p>
+          </div>
+          <div class="card">
+            <h3>CLAP</h3>
+            <p>For DAWs with CLAP support, such as Bitwig, Reaper and Studio One.</p>
+          </div>
+          <div class="card">
+            <h3>Audio Unit</h3>
+            <p>For Logic Pro and GarageBand on macOS, which only load Audio Units.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="download">
+      <div class="wrap">
+        <h2>Download</h2>
+        <p class="sub">Every download comes from the
+          <a href="https://github.com/hamelatoire-plugins/open-ir-loader/releases/latest">latest release on GitHub</a>.</p>
+
+        <!--
+          Each link with data-asset points at releases/latest/download/<asset>, so it works with
+          no script. download.js checks the latest release: if there isn't one, the links fall
+          back to the releases page; if there is, links to files it doesn't have are hidden, and
+          links with data-asset-pattern (file names that carry the version) are filled in.
+          A link with data-fallback stays, pointing at the latest release page, when the file
+          isn't found.
+        -->
+        <div class="grid">
+          <div class="card platform">
+            <h3>Windows <small>64-bit</small></h3>
+            <ul class="files">
+              <li>
+                <a data-asset-pattern="-windows-setup\.exe$" data-fallback
+                   href="https://github.com/hamelatoire-plugins/open-ir-loader/releases/latest">
+                  <strong>Installer</strong><span>Installs the VST3 and CLAP plugins</span></a>
+              </li>
+              <li>
+                <a data-asset="open-ir-loader-plugins-windows.zip"
+                   href="https://github.com/hamelatoire-plugins/open-ir-loader/releases/latest/download/open-ir-loader-plugins-windows.zip">
+                  <strong>VST3 and CLAP</strong><span>open-ir-loader-plugins-windows.zip</span></a>
+              </li>
+            </ul>
+          </div>
+          <div class="card platform">
+            <h3>macOS <small>Apple Silicon and Intel</small></h3>
+            <ul class="files">
+              <li>
+                <a data-asset="open-ir-loader-plugins-macos-universal.zip"
+                   href="https://github.com/hamelatoire-plugins/open-ir-loader/releases/latest/download/open-ir-loader-plugins-macos-universal.zip">
+                  <strong>VST3, CLAP and Audio Unit</strong><span>open-ir-loader-plugins-macos-universal.zip</span></a>
+              </li>
+            </ul>
+          </div>
+          <div class="card platform">
+            <h3>Linux <small>x86-64</small></h3>
+            <ul class="files">
+              <li>
+                <a data-asset="open-ir-loader-plugins-linux.zip"
+                   href="https://github.com/hamelatoire-plugins/open-ir-loader/releases/latest/download/open-ir-loader-plugins-linux.zip">
+                  <strong>VST3 and CLAP</strong><span>open-ir-loader-plugins-linux.zip</span></a>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <p class="release-note" id="release-note">Can't find your file? See
+          <a href="https://github.com/hamelatoire-plugins/open-ir-loader/releases">all releases</a>.</p>
+
+        <div class="install">
+          <h3>Installing the plugins</h3>
+          <p>On Windows, the installer puts the plugins in the right folders for you. Otherwise,
+            unzip and copy the <code>.vst3</code> and <code>.clap</code> bundles into your plugin
+            folders, then rescan plugins in your DAW. On macOS, the Audio Unit
+            (<code>.component</code>) goes in <code>~/Library/Audio/Plug-Ins/Components</code>.</p>
+          <table>
+            <thead>
+              <tr><th>System</th><th>VST3</th><th>CLAP</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Windows</td><td><code>C:\Program Files\Common Files\VST3</code></td><td><code>C:\Program Files\Common Files\CLAP</code></td></tr>
+              <tr><td>macOS</td><td><code>~/Library/Audio/Plug-Ins/VST3</code></td><td><code>~/Library/Audio/Plug-Ins/CLAP</code></td></tr>
+              <tr><td>Linux</td><td><code>~/.vst3</code></td><td><code>~/.clap</code></td></tr>
+            </tbody>
+          </table>
+          <p>The macOS builds aren't signed, so macOS blocks them at first. After copying them,
+            clear the quarantine flag with <code>xattr -dr com.apple.quarantine</code> on each
+            bundle.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      Open IR Loader is free software under the
+      <a href="https://github.com/hamelatoire-plugins/open-ir-loader/blob/main/COPYING">GPL-3.0-or-later</a>.
+      Source, issues and build instructions are on
+      <a href="https://github.com/hamelatoire-plugins/open-ir-loader">GitHub</a>.
+      It's one of the free <a href="https://hamelatoire-plugins.github.io/">Hamelatoire audio plugins</a>.
+      VST is a trademark of Steinberg Media Technologies GmbH.
+    </div>
+  </footer>
+
+  <script src="download.js" defer></script>
+</body>
+</html>
