@@ -27,8 +27,10 @@ egui = { version = "0.37", default-features = false, features = ["monochrome_emo
 realfft = "3"
 # Reads the impulse response WAV files (Apache-2.0).
 hound = "3"
-# The file dialog that picks an impulse response (MIT).
-rfd = "0.18"
+# The file dialog that picks an impulse response (MIT). On Linux it uses the XDG desktop portal.
+# Its Wayland feature only parents dialogs to Wayland windows, and plugin windows are X11, so
+# it's off: it would need libwayland-dev to build.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 [dev-dependencies]
 # The allocator nice-plug's `assert_process_allocs` installs, so tests can make the same check.
