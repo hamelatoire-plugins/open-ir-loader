@@ -53,9 +53,56 @@ impl Coefficients {
         }
     }
 
-    fn prewarp(hz: f32, sample_rate: f32) -> (f32, f32) {
+    /// A second-order high-pass with quality `q` (the RBJ cookbook shape).
+    pub fn highpass(hz: f32, q: f32, sample_rate: f32) -> Self {
+        let (cos, alpha) = Self::prewarp_q(hz, q, sample_rate);
+        let a0 = 1.0 + alpha;
+        Self::normalised((1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0, a0, -2.0 * cos, 1.0 - alpha)
+    }
+
+    /// A second-order low-pass with quality `q`.
+    pub fn lowpass(hz: f32, q: f32, sample_rate: f32) -> Self {
+        let (cos, alpha) = Self::prewarp_q(hz, q, sample_rate);
+        let a0 = 1.0 + alpha;
+        Self::normalised((1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0, a0, -2.0 * cos, 1.0 - alpha)
+    }
+
+    /// A bell of `db` gain at `hz`, width `q`.
+    pub fn peaking(hz: f32, q: f32, db: f32, sample_rate: f32) -> Self {
+        let amp = 10f32.powf(db / 40.0);
+        let (cos, alpha) = Self::prewarp_q(hz, q, sample_rate);
+        Self::normalised(1.0 + alpha * amp, -2.0 * cos, 1.0 - alpha * amp, 1.0 + alpha / amp, -2.0 * cos, 1.0 - alpha / amp)
+    }
+
+    /// A shelf of `db` gain below `hz`, with a slope of one (the RBJ cookbook's low shelf).
+    pub fn low_shelf(hz: f32, db: f32, sample_rate: f32) -> Self {
+        let amp = 10f32.powf(db / 40.0);
         let w = 2.0 * PI * hz / sample_rate;
-        (w.cos(), w.sin() / (2.0 * Q))
+        let (cos, sin) = (w.cos(), w.sin());
+        // Slope S = 1, so alpha = sin(w) / 2 * sqrt(2).
+        let alpha = sin / 2.0 * std::f32::consts::SQRT_2;
+        let sq = 2.0 * amp.sqrt() * alpha;
+        Self::normalised(
+            amp * ((amp + 1.0) - (amp - 1.0) * cos + sq),
+            2.0 * amp * ((amp - 1.0) - (amp + 1.0) * cos),
+            amp * ((amp + 1.0) - (amp - 1.0) * cos - sq),
+            (amp + 1.0) + (amp - 1.0) * cos + sq,
+            -2.0 * ((amp - 1.0) + (amp + 1.0) * cos),
+            (amp + 1.0) + (amp - 1.0) * cos - sq,
+        )
+    }
+
+    fn normalised(b0: f32, b1: f32, b2: f32, a0: f32, a1: f32, a2: f32) -> Self {
+        Self { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+    }
+
+    fn prewarp(hz: f32, sample_rate: f32) -> (f32, f32) {
+        Self::prewarp_q(hz, Q, sample_rate)
+    }
+
+    fn prewarp_q(hz: f32, q: f32, sample_rate: f32) -> (f32, f32) {
+        let w = 2.0 * PI * hz / sample_rate;
+        (w.cos(), w.sin() / (2.0 * q))
     }
 
     /// The gain in dB at `hz`, for the editor's response display.
@@ -102,6 +149,22 @@ mod tests {
         let high = Coefficients::high_cut(5_000.0, sr);
         assert!((high.gain_db(5_000.0, sr) + 3.01).abs() < 0.05);
         assert!(high.gain_db(100.0, sr).abs() < 0.01);
+    }
+
+    #[test]
+    fn cabinet_shapes_have_their_gains() {
+        let sr = 48_000.0;
+        // A Butterworth high-pass and low-pass are 3 dB down at their corner.
+        assert!((Coefficients::highpass(80.0, Q, sr).gain_db(80.0, sr) + 3.01).abs() < 0.05);
+        assert!((Coefficients::lowpass(4_000.0, Q, sr).gain_db(4_000.0, sr) + 3.01).abs() < 0.05);
+        // A bell has its gain at its centre, and is flat well away from it.
+        let bell = Coefficients::peaking(2_000.0, 1.2, 3.0, sr);
+        assert!((bell.gain_db(2_000.0, sr) - 3.0).abs() < 0.05);
+        assert!(bell.gain_db(20.0, sr).abs() < 0.2);
+        // A low shelf has its full gain at DC and none at the top.
+        let shelf = Coefficients::low_shelf(110.0, 4.0, sr);
+        assert!((shelf.gain_db(20.0, sr) - 4.0).abs() < 0.1);
+        assert!(shelf.gain_db(10_000.0, sr).abs() < 0.1);
     }
 
     #[test]

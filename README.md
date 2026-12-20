@@ -22,7 +22,12 @@ formats (plus Audio Unit on macOS), written in Rust with
 - A stereo response keeps its channels apart: left through left, right through right. A mono
   response serves both channels.
 - The session saves the file's path and loads it again when it opens. With no file loaded, the
-  sound passes through unchanged.
+  sound passes through unchanged, or through the **built-in cabinet** if you choose one: 1x12
+  combo, 2x12, 4x12 or 4x10 bass, with a **Centre** or **Edge** mic. It's off by default.
+- **Updates** in the header can tell you when a newer release is out. It's off until you turn
+  on **Check for updates**. When it's on, the plugin asks GitHub for the latest release at most
+  once a day, sending your IP address and the plugin's version, and it only opens the release
+  page; it never downloads or installs anything.
 - Drag the corner to resize the window. Drag a knob up or down to turn it, hold Shift for fine
   steps, and double-click to reset it.
 
@@ -59,6 +64,9 @@ hosts that only load Audio Units. It's the CLAP wrapped with
 [clap-wrapper](https://github.com/free-audio/clap-wrapper), with the CLAP inside it, so it works
 on its own. To build it on a Mac, run `./au/build.sh` after
 `cargo xtask bundle-universal ir_loader --release`. CI checks it with Apple's `auval`.
+
+It also has `IRLoader AUv3.app`, an AUv3 for hosts that load only AUv3 extensions. Open it once
+so macOS lists the extension. It's built with `./au/build-auv3.sh` and needs Xcode.
 
 The macOS builds aren't signed, so macOS blocks them at first. After copying them to
 `~/Library/Audio/Plug-Ins/VST3`, `~/Library/Audio/Plug-Ins/CLAP` and
@@ -157,8 +165,9 @@ cargo test --lib
 The tests check the convolution against direct convolution for responses shorter than, as long
 as and longer than a partition, that a unit impulse passes the input through exactly and a
 delayed one delays it, the resampler's pitch, level and length, reading a WAV file, Start,
-Length and Normalize, the filters' cutoffs, the hand-over of engines between threads, and that
-processing never allocates. `cargo test --release --lib -- --ignored --nocapture` measures the
+Length and Normalize, the filters' cutoffs, the built-in cabinet, the update notice's version
+and file rules, the host block size (the output must not depend on it), the contrast of the text,
+the hand-over of engines between threads, and that processing never allocates. `cargo test --release --lib -- --ignored --nocapture` measures the
 CPU use of a two-second stereo response.
 
 ## Releases

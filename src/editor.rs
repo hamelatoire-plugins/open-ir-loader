@@ -1,7 +1,10 @@
+use crate::accessibility::key_step;
+use crate::cabinet::{self, Mic, Speaker};
 use crate::filters::Coefficients;
 use crate::ir::response_frequency;
 use crate::loader::{Loader, Status};
-use crate::{IrLoader, IrLoaderParams, Task};
+use crate::update_check::{self, Notice, Updates};
+use crate::{CabinetParam, IrLoader, IrLoaderParams, MicParam, Task};
 use egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
 use nice_plug::{context::gui::GuiContext, editor::dpi::LogicalSize, prelude::*};
 use nice_plug_egui::{
@@ -22,7 +25,9 @@ const LABEL: Color32 = Color32::from_rgb(130, 142, 158);
 const TEXT: Color32 = Color32::from_gray(220);
 const ACCENT: Color32 = Color32::from_rgb(72, 176, 235);
 const WARM: Color32 = Color32::from_rgb(240, 130, 70);
-const DIM: Color32 = Color32::from_gray(80);
+const DIM: Color32 = Color32::from_gray(136);
+/// The state of a pass or fail: a warm colour for "couldn't load it" and new versions.
+const NEGATIVE: Color32 = WARM;
 
 const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(880.0, 540.0);
 const MIN_SIZE: LogicalSize<f32> = LogicalSize::new(800.0, 500.0);
@@ -50,6 +55,7 @@ pub fn create(
             gui: None,
             picked: Arc::new(Mutex::new(None)),
             dialog_open: Arc::new(AtomicBool::new(false)),
+            updates: Mutex::new(Updates::new()),
         },
     )
 }
@@ -63,6 +69,8 @@ pub struct IrLoaderEditor {
     /// The file the dialog returned, picked up on the next frame.
     picked: Arc<Mutex<Option<PathBuf>>>,
     dialog_open: Arc<AtomicBool>,
+    /// The opt-in update check (ADR 0012). Only the editor's thread uses it.
+    updates: Mutex<Updates>,
 }
 
 impl IrLoaderEditor {
@@ -150,6 +158,10 @@ impl NiceEguiApp for IrLoaderEditor {
         style.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.6);
         ctx.set_global_style(style);
         self.gui = Some(gui);
+        // Only does anything if the player has turned the update check on (ADR 0012).
+        if let Ok(mut updates) = self.updates.lock() {
+            updates.start();
+        }
         Ok(())
     }
 
@@ -182,6 +194,9 @@ impl NiceEguiApp for IrLoaderEditor {
                             ui.label(RichText::new("zero latency").color(LABEL)).on_hover_text(
                                 "The start of the response is convolved directly and the rest by FFT, so nothing is delayed",
                             );
+                            if let Ok(mut updates) = self.updates.lock() {
+                                update_menu(ui, &mut updates);
+                            }
                         });
                     });
                     ui.add_space(6.0);
@@ -190,7 +205,7 @@ impl NiceEguiApp for IrLoaderEditor {
                     ui.allocate_rect(full, Sense::hover());
                     let gap = 10.0;
                     let file_rect = Rect::from_min_size(full.min, Vec2::new(full.width(), 58.0));
-                    let bottom = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - 108.0), full.max);
+                    let bottom = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - 150.0), full.max);
                     let middle = Rect::from_min_max(
                         Pos2::new(full.left(), file_rect.bottom() + gap),
                         Pos2::new(full.right(), bottom.top() - gap),
@@ -198,13 +213,16 @@ impl NiceEguiApp for IrLoaderEditor {
                     let wave_rect = Rect::from_min_max(middle.min, Pos2::new(middle.center().x - gap / 2.0, middle.bottom()));
                     let response_rect = Rect::from_min_max(Pos2::new(middle.center().x + gap / 2.0, middle.top()), middle.max);
                     let switch_rect = Rect::from_min_max(Pos2::new(bottom.right() - 150.0, bottom.top()), bottom.max);
+                    let normalize_rect = Rect::from_min_max(switch_rect.min, Pos2::new(switch_rect.right(), switch_rect.top() + 66.0));
+                    let cabinet_rect = Rect::from_min_max(Pos2::new(switch_rect.left(), normalize_rect.bottom() + gap / 2.0), switch_rect.max);
                     let knobs_rect = Rect::from_min_max(bottom.min, Pos2::new(switch_rect.left() - gap, bottom.bottom()));
 
                     self.file_bar(ui, file_rect, &status);
                     waveform(ui, wave_rect, &params, &status);
                     response(ui, response_rect, &params, &status, sample_rate);
                     knobs(ui, setter, knobs_rect, &params);
-                    normalize_switch(ui, setter, switch_rect, &params);
+                    normalize_switch(ui, setter, normalize_rect, &params);
+                    cabinet_controls(ui, setter, cabinet_rect, &params);
                 });
             });
     }
@@ -238,7 +256,7 @@ impl IrLoaderEditor {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if status.name.is_empty() {
                     ui.label(RichText::new("No impulse response loaded").size(15.0).color(LABEL));
-                    ui.label(RichText::new("The sound passes through unchanged until you load one").color(DIM));
+                    ui.label(RichText::new("Load one, or pick a built-in cabinet. Otherwise the sound passes through").color(DIM));
                     return;
                 }
                 ui.label(RichText::new(&status.name).size(15.0).color(TEXT)).on_hover_text(self.current_path());
@@ -370,17 +388,28 @@ fn response(ui: &mut egui::Ui, rect: Rect, params: &IrLoaderParams, status: &Sta
     let high = Coefficients::high_cut(params.high_cut.value(), sample_rate);
     let n = status.response.len();
     let filters = |hz: f32| low.gain_db(hz, sample_rate) + high.gain_db(hz, sample_rate);
-    if n < 2 {
-        // No response loaded: draw the filters alone, which is what the dry path doesn't get.
+    // The curve: the loaded response relative to its peak, or else the built-in cabinet if one is
+    // chosen (it plays only with no response loaded). With neither, the filters are shown alone.
+    let points: Vec<Pos2> = if n >= 2 {
+        let reference = status.response.iter().fold(-200.0f32, |m, &v| m.max(v));
+        (0..n)
+            .map(|i| {
+                let hz = response_frequency(i, n);
+                Pos2::new(x_of(hz), y_of(status.response[i] - reference + filters(hz)))
+            })
+            .collect()
+    } else if let Some((speaker, mic)) = cabinet_choice(params) {
+        const POINTS: usize = 96;
+        (0..POINTS)
+            .map(|i| {
+                let hz = response_frequency(i, POINTS);
+                Pos2::new(x_of(hz), y_of(cabinet::response_db(speaker, mic, hz) + filters(hz)))
+            })
+            .collect()
+    } else {
         return;
-    }
-    let reference = status.response.iter().fold(-200.0f32, |m, &v| m.max(v));
-    let points: Vec<Pos2> = (0..n)
-        .map(|i| {
-            let hz = response_frequency(i, n);
-            Pos2::new(x_of(hz), y_of(status.response[i] - reference + filters(hz)))
-        })
-        .collect();
+    };
+    let n = points.len();
     let mut fill = Vec::with_capacity(n * 2);
     for p in &points {
         fill.push(Pos2::new(p.x, plot.bottom()));
@@ -419,7 +448,9 @@ fn knobs(ui: &mut egui::Ui, setter: &ParamSetter, rect: Rect, params: &IrLoaderP
     ];
     let cell = rect.width() / knobs.len() as f32;
     for (i, (param, label, hover)) in knobs.into_iter().enumerate() {
-        let area = Rect::from_min_size(Pos2::new(rect.left() + cell * i as f32, rect.top() + 10.0), Vec2::new(cell, rect.height() - 20.0));
+        // Centred vertically in the panel: the knob and its two lines of text.
+        let top = rect.top() + ((rect.height() - 66.0) / 2.0).max(8.0);
+        let area = Rect::from_min_size(Pos2::new(rect.left() + cell * i as f32, top), Vec2::new(cell, rect.height() - 16.0));
         knob(ui, setter, param, label, hover, area);
     }
 }
@@ -441,7 +472,8 @@ fn normalize_switch(ui: &mut egui::Ui, setter: &ParamSetter, rect: Rect, params:
 }
 
 /// A knob with its name and value under it. Drag up and down to turn it (hold Shift for fine
-/// steps), double-click to reset it.
+/// steps), double-click to reset it. With the keyboard, the arrow keys and Page Up and Down turn
+/// it once it has focus, and the focus stays on it (ADR 0015).
 fn knob(ui: &mut egui::Ui, setter: &ParamSetter, param: &FloatParam, label: &str, hover: &str, area: Rect) {
     let size = 44.0;
     let knob_rect = Rect::from_center_size(Pos2::new(area.center().x, area.top() + size / 2.0), Vec2::splat(size));
@@ -467,6 +499,19 @@ fn knob(ui: &mut egui::Ui, setter: &ParamSetter, param: &FloatParam, label: &str
     if response.drag_stopped() {
         setter.end_set_parameter(param);
     }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("{label}: {param}")));
+    // With focus, the arrow keys turn the knob. The filter keeps egui from moving the focus with
+    // the same arrows (ADR 0015).
+    if response.has_focus() {
+        let arrows = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, arrows));
+        let step = key_step(ui);
+        if step != 0.0 {
+            setter.begin_set_parameter(param);
+            setter.set_parameter_normalized(param, (param.unmodulated_normalized_value() + step).clamp(0.0, 1.0));
+            setter.end_set_parameter(param);
+        }
+    }
 
     let painter = ui.painter();
     let centre = knob_rect.center();
@@ -483,6 +528,9 @@ fn knob(ui: &mut egui::Ui, setter: &ParamSetter, param: &FloatParam, label: &str
     painter.add(Shape::line(arc(origin.min(value), origin.max(value)), Stroke::new(4.0, ACCENT)));
     let hovered = response.hovered() || response.dragged();
     painter.circle_filled(centre, radius - 6.0, Color32::from_gray(if hovered { 70 } else { 55 }));
+    if response.has_focus() {
+        painter.circle_stroke(centre, radius + 3.0, Stroke::new(2.0, TEXT));
+    }
     let angle = start + sweep * value;
     painter.line_segment(
         [centre + Vec2::angled(angle) * (radius - 14.0), centre + Vec2::angled(angle) * (radius - 7.0)],
@@ -492,9 +540,122 @@ fn knob(ui: &mut egui::Ui, setter: &ParamSetter, param: &FloatParam, label: &str
     painter.text(Pos2::new(area.center().x, knob_rect.bottom() + 23.0), Align2::CENTER_TOP, param.to_string(), FontId::proportional(12.0), LABEL);
 }
 
+/// The built-in cabinet the parameters choose, or none.
+fn cabinet_choice(params: &IrLoaderParams) -> Option<(Speaker, Mic)> {
+    let speaker = match params.cabinet.value() {
+        CabinetParam::Off => return None,
+        CabinetParam::OneTwelve => Speaker::OneTwelve,
+        CabinetParam::TwoTwelve => Speaker::TwoTwelve,
+        CabinetParam::FourTwelve => Speaker::FourTwelve,
+        CabinetParam::FourTen => Speaker::FourTen,
+    };
+    let mic = match params.cabinet_mic.value() {
+        MicParam::Centre => Mic::Centre,
+        MicParam::Edge => Mic::Edge,
+    };
+    Some((speaker, mic))
+}
+
+const CABINETS: [(CabinetParam, &str); 5] = [
+    (CabinetParam::Off, "Off"),
+    (CabinetParam::OneTwelve, "1x12 combo"),
+    (CabinetParam::TwoTwelve, "2x12"),
+    (CabinetParam::FourTwelve, "4x12"),
+    (CabinetParam::FourTen, "4x10 bass"),
+];
+
+/// The built-in cabinet's speaker and mic, under the knobs' column. It plays only when no response
+/// is loaded (ADR 0016).
+fn cabinet_controls(ui: &mut egui::Ui, setter: &ParamSetter, rect: Rect, params: &IrLoaderParams) {
+    ui.painter().rect_filled(rect, 6.0, PANEL);
+    ui.painter().text(
+        rect.center_top() + Vec2::new(0.0, 14.0),
+        Align2::CENTER_CENTER,
+        "BUILT-IN CAB",
+        FontId::proportional(13.0),
+        Color32::from_gray(225),
+    );
+    let inner = Rect::from_min_max(rect.min + Vec2::new(10.0, 30.0), rect.max - Vec2::new(10.0, 8.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    child.vertical_centered(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let current = params.cabinet.value();
+        let hover = "Plays when no impulse response is loaded, so the sound is shaped with no file. Off passes it straight through";
+        egui::ComboBox::from_id_salt("built-in-cabinet")
+            .width(inner.width())
+            .selected_text(CABINETS.iter().find(|(c, _)| *c == current).map_or("Off", |(_, name)| name))
+            .show_ui(ui, |ui| {
+                for (value, name) in CABINETS {
+                    if ui.selectable_label(current == value, name).clicked() && current != value {
+                        set(setter, &params.cabinet, value);
+                    }
+                }
+            })
+            .response
+            .on_hover_text(hover);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let mic = params.cabinet_mic.value();
+            let half = (inner.width() - 4.0) / 2.0;
+            for (value, text, hover) in [
+                (MicParam::Centre, "CENTRE", "The mic on the cone's axis and close: fuller low end"),
+                (MicParam::Edge, "EDGE", "The mic off the cone's edge: thinner, with the top rolled off"),
+            ] {
+                if ui.add_sized([half, 22.0], egui::Button::selectable(mic == value, text)).on_hover_text(hover).clicked() && mic != value {
+                    set(setter, &params.cabinet_mic, value);
+                }
+            }
+        });
+    });
+}
+
+/// The header's update menu (ADR 0012): the notice when a newer release is out, and the opt-in
+/// setting. The text says what is sent. Nothing is downloaded or installed.
+fn update_menu(ui: &mut egui::Ui, updates: &mut Updates) {
+    let notice: Option<Notice> = updates.visible();
+    let label = match &notice {
+        Some(_) => RichText::new("New version").color(NEGATIVE).strong(),
+        None => RichText::new("Updates"),
+    };
+    egui::ComboBox::from_id_salt("update-menu").width(90.0).selected_text(label).show_ui(ui, |ui| {
+        ui.set_max_width(280.0);
+        if let Some(n) = &notice {
+            ui.label(format!("{} is out.", n.tag));
+            if ui.button("Open release page").clicked() {
+                update_check::open_release_page(&n.url);
+            }
+            if ui.button("Skip this version").clicked() {
+                updates.skip(&n.tag);
+            }
+            if ui.button("Dismiss").clicked() {
+                updates.dismiss();
+            }
+            ui.separator();
+        }
+        let mut on = updates.state.enabled;
+        if ui.checkbox(&mut on, "Check for updates").changed() {
+            updates.set_enabled(on);
+        }
+        let note = "Off by default. When on, at most once a day, it asks GitHub for the latest release. Sent: your IP address and this plugin's version. Nothing is downloaded or installed.";
+        ui.add(egui::Label::new(RichText::new(note).small()).wrap());
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_colours_pass_contrast_on_every_panel() {
+        use crate::accessibility::contrast;
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+        for background in [BACKGROUND, PANEL, GRAPH] {
+            for text in [LABEL, TEXT, DIM, WARM, ACCENT] {
+                let ratio = contrast(rgb(text), rgb(background));
+                assert!(ratio >= 4.5, "{text:?} on {background:?}: {ratio:.2}");
+            }
+        }
+    }
 
     #[test]
     fn describes_the_file() {
