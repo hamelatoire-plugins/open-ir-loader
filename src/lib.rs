@@ -3,21 +3,80 @@ use nice_plug_egui::EguiEditorState;
 use std::sync::{Arc, Mutex};
 
 pub mod convolver;
+mod accessibility;
+mod cabinet;
 mod editor;
 pub mod engine;
 pub mod filters;
 pub mod ir;
 pub mod loader;
+mod tone;
+mod update_check;
+#[cfg(test)]
+mod host_tests;
 
+use cabinet::{Mic, Speaker};
 use engine::{Engine, MAX_CHANNELS};
-use filters::{Biquad, Coefficients, HIGH_CUT_MAX_HZ, HIGH_CUT_MIN_HZ, LOW_CUT_MAX_HZ, LOW_CUT_MIN_HZ};
+use filters::{HIGH_CUT_MAX_HZ, HIGH_CUT_MIN_HZ, LOW_CUT_MAX_HZ, LOW_CUT_MIN_HZ};
 use ir::{MAX_LENGTH_MS, MAX_START_MS, MIN_LENGTH_MS};
 use loader::Loader;
+use tone::{Tone, FILTER_UPDATE};
 
 /// How long a new response crossfades with the old one, in seconds.
 const CROSSFADE_SECONDS: f32 = 0.03;
-/// How often the filters' coefficients follow their smoothed cutoffs, in samples.
-const FILTER_UPDATE: usize = 16;
+
+/// The built-in cabinet's speaker, played when no impulse response is loaded. Off passes the
+/// sound straight through, as the plugin always did.
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CabinetParam {
+    #[id = "off"]
+    #[name = "Off"]
+    Off,
+    #[id = "1x12"]
+    #[name = "1x12 combo"]
+    OneTwelve,
+    #[id = "2x12"]
+    #[name = "2x12"]
+    TwoTwelve,
+    #[id = "4x12"]
+    #[name = "4x12"]
+    FourTwelve,
+    #[id = "4x10"]
+    #[name = "4x10 bass"]
+    FourTen,
+}
+
+impl CabinetParam {
+    fn speaker(self) -> Option<Speaker> {
+        match self {
+            Self::Off => None,
+            Self::OneTwelve => Some(Speaker::OneTwelve),
+            Self::TwoTwelve => Some(Speaker::TwoTwelve),
+            Self::FourTwelve => Some(Speaker::FourTwelve),
+            Self::FourTen => Some(Speaker::FourTen),
+        }
+    }
+}
+
+/// Where the built-in cabinet's mic is.
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicParam {
+    #[id = "centre"]
+    #[name = "Centre"]
+    Centre,
+    #[id = "edge"]
+    #[name = "Edge"]
+    Edge,
+}
+
+impl MicParam {
+    fn mic(self) -> Mic {
+        match self {
+            Self::Centre => Mic::Centre,
+            Self::Edge => Mic::Edge,
+        }
+    }
+}
 
 /// The plugin's only background task: rebuild the engine from the file and the parameters.
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +111,13 @@ pub struct IrLoaderParams {
     /// Scale the response to unit energy, so noise comes out at the level it went in.
     #[id = "normalize"]
     pub normalize: BoolParam,
+    /// The built-in cabinet, played when no impulse response is loaded. Off by default, so a
+    /// session saved before it existed sounds as it did.
+    #[id = "cabinet"]
+    pub cabinet: EnumParam<CabinetParam>,
+    /// Where the built-in cabinet's mic is.
+    #[id = "cabinet-mic"]
+    pub cabinet_mic: EnumParam<MicParam>,
 }
 
 fn hertz(name: &str, default: f32, min: f32, max: f32, off_at: f32) -> FloatParam {
@@ -118,6 +184,8 @@ impl Default for IrLoaderParams {
             .with_unit(" ms")
             .with_value_to_string(Arc::new(|v| format!("{v:.0}"))),
             normalize: BoolParam::new("Normalize", true),
+            cabinet: EnumParam::new("Built-in cabinet", CabinetParam::Off),
+            cabinet_mic: EnumParam::new("Cabinet mic", MicParam::Centre),
         }
     }
 }
@@ -136,10 +204,8 @@ pub struct IrLoader {
     to_retire: Option<Box<Engine>>,
     /// Start, Length and Normalize as last seen, to notice when the engine needs rebuilding.
     shape: (f32, f32, bool),
-    low: [Biquad; MAX_CHANNELS],
-    high: [Biquad; MAX_CHANNELS],
-    low_coefficients: Coefficients,
-    high_coefficients: Coefficients,
+    /// Low cut, High cut and the built-in cabinet.
+    tone: Tone,
 }
 
 impl Default for IrLoader {
@@ -156,10 +222,7 @@ impl Default for IrLoader {
             fade_len: 1,
             to_retire: None,
             shape: (0.0, MAX_LENGTH_MS, true),
-            low: [Biquad::default(); MAX_CHANNELS],
-            high: [Biquad::default(); MAX_CHANNELS],
-            low_coefficients: Coefficients::IDENTITY,
-            high_coefficients: Coefficients::IDENTITY,
+            tone: Tone::new(48_000.0),
         }
     }
 }
@@ -169,10 +232,9 @@ impl IrLoader {
         (self.params.start.value(), self.params.length.value(), self.params.normalize.value())
     }
 
-    fn update_filters(&mut self) {
-        let sr = self.sample_rate;
-        self.low_coefficients = Coefficients::low_cut(self.params.low_cut.smoothed.next_step(FILTER_UPDATE as u32), sr);
-        self.high_coefficients = Coefficients::high_cut(self.params.high_cut.smoothed.next_step(FILTER_UPDATE as u32), sr);
+    /// The built-in cabinet the parameters choose, if any.
+    fn cabinet_choice(&self) -> Option<(Speaker, Mic)> {
+        Some((self.params.cabinet.value().speaker()?, self.params.cabinet_mic.value().mic()))
     }
 
     /// Hands a finished engine back to the loader, or keeps it until the mailbox has room.
@@ -263,7 +325,8 @@ impl Plugin for IrLoader {
         self.loader.mailbox.collect();
         self.params.low_cut.smoothed.reset(self.params.low_cut.value());
         self.params.high_cut.smoothed.reset(self.params.high_cut.value());
-        self.update_filters();
+        self.tone = Tone::new(self.sample_rate);
+        self.tone.set(self.params.low_cut.value(), self.params.high_cut.value(), self.cabinet_choice());
         true
     }
 
@@ -274,9 +337,7 @@ impl Plugin for IrLoader {
         if let Some(old) = self.fading.take() {
             self.retire(old);
         }
-        for f in self.low.iter_mut().chain(self.high.iter_mut()) {
-            f.reset();
-        }
+        self.tone.reset();
     }
 
     fn process(
@@ -296,9 +357,14 @@ impl Plugin for IrLoader {
         };
         let mut fading = self.fading.take();
 
-        for (i, mut samples) in buffer.iter_samples().enumerate() {
-            if i % FILTER_UPDATE == 0 {
-                self.update_filters();
+        for mut samples in buffer.iter_samples() {
+            // Counted over the stream, not the block, so the smoothers step the same whatever
+            // the host's block size (ADR 0013).
+            if self.tone.update_due() {
+                let low = self.params.low_cut.smoothed.next_step(FILTER_UPDATE as u32);
+                let high = self.params.high_cut.smoothed.next_step(FILTER_UPDATE as u32);
+                let cabinet = self.cabinet_choice();
+                self.tone.set(low, high, cabinet);
             }
             let mix = self.params.mix.smoothed.next();
             let gain = self.params.output.smoothed.next();
@@ -312,14 +378,15 @@ impl Plugin for IrLoader {
             for c in 0..channels {
                 let Some(sample) = samples.get_mut(c) else { continue };
                 let dry = *sample;
-                let mut wet = engine.process(c, dry);
+                // With no impulse response, the built-in cabinet (if one is chosen) plays instead.
+                let built = self.tone.cabinet(c, dry);
+                let mut wet = if engine.is_empty() { built } else { engine.process(c, dry) };
                 if let Some(old) = fading.as_mut() {
-                    let old_wet = old.process(c, dry);
+                    let old_wet = if old.is_empty() { built } else { old.process(c, dry) };
                     wet = old_wet + (wet - old_wet) * fade;
                 }
-                if !engine.is_empty() {
-                    wet = self.low[c].process(&self.low_coefficients, wet);
-                    wet = self.high[c].process(&self.high_coefficients, wet);
+                if !engine.is_empty() || self.tone.cabinet_on() {
+                    wet = self.tone.filter(c, wet);
                 }
                 *sample = (dry + (wet - dry) * mix) * gain;
             }
